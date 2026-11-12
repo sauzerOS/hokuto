@@ -1558,7 +1558,7 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 		case "gnupg":
 			pkgName = "gnupg2"
 		case "lcms":
-			pkgName = "little-cms"
+			pkgName = "lcms2"
 		case "highway-simd-library":
 			pkgName = "highway"
 		case "tabby-terminal":
@@ -1649,6 +1649,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "cosmic-terminal"
 		case "inih":
 			pkgName = "libinih"
+		case "fusefs-sshfs":
+			pkgName = "sshfs"
 		}
 
 		var newestVer string
