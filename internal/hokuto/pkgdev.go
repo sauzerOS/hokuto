@@ -1651,6 +1651,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "libinih"
 		case "fusefs-sshfs":
 			pkgName = "sshfs"
+		case "game-music-emu":
+			pkgName = "libgme"
 		}
 
 		var newestVer string
