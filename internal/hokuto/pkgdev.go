@@ -1653,6 +1653,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "sshfs"
 		case "game-music-emu":
 			pkgName = "libgme"
+		case "gmime":
+			pkgName = "gmime3"
 		}
 
 		var newestVer string
