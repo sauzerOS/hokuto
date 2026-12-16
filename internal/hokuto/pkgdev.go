@@ -1655,6 +1655,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "libgme"
 		case "gmime":
 			pkgName = "gmime3"
+		case "uvicorn":
+			pkgName = "python-uvicorn"
 		}
 
 		var newestVer string
