@@ -644,9 +644,9 @@ func handleUploadCommand(args []string, cfg *Config) error {
 
 	for _, key := range sortedKeys {
 		local := latestLocals[key]
-		if *sync && strings.HasPrefix(local.Name, "cuda") {
-			continue
-		}
+		//if *sync && strings.HasPrefix(local.Name, "cuda") {
+		//	continue
+		//}
 
 		remote, exists := newIndexMap[key]
 		needsUpload := false
