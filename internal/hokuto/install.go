@@ -1038,6 +1038,7 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 	// 3. Interactive handling of modified files
 	stdinReader := bufio.NewReader(os.Stdin)
 	skipAllPrompts := false // Flag to skip prompts for all remaining files
+	keepAllCurrent := false // "Keep current for al[L]": the same, keeping them
 	// Track files removed from staging due to conflicts (to remove from manifest later)
 	filesRemovedFromStaging := make(map[string]bool)
 	// Track files that were already handled in conflict checks (to skip duplicate prompts)
@@ -1189,6 +1190,14 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 				continue
 			}
 
+			if keepAllCurrent {
+				if err := keepCurrentFileInStaging(currentFile, stagingFile, execCtx); err != nil {
+					return nil, err
+				}
+				fmt.Fprintf(logger, "%s%s\n", colArrow.Sprint("-> "), colNote.Sprintf("Kept modified %s", file))
+				continue
+			}
+
 			var input string
 			WithPrompt(func() {
 				// The fast installer keeps its progress bar on the current
@@ -1218,7 +1227,7 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 					colArrow.Print("-> ")
 					fmt.Println(styledPrompt("Kept the modified ", file, ": no terminal to ask about it."))
 				} else if (!yes && !skipAllPrompts) || fast {
-					printKeyChoicePrompt(styledPrompt("File ", file, " was modified here (owner: ", ownerPkg, "). Choose:"), "[K]eep current, [u]se new, [b]ackup, [e]dit, use new for [A]ll")
+					printKeyChoicePrompt(styledPrompt("File ", file, " was modified here (owner: ", ownerPkg, "). Choose:"), "[K]eep current, [u]se new, [b]ackup, [e]dit, use new for [A]ll, keep current for al[L]")
 					// Flush stdout to ensure prompt is visible
 					os.Stdout.Sync()
 					// Use the shared, robust bufio.Reader
@@ -1235,6 +1244,12 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 			}
 			switch strings.ToLower(input) {
 			case "k":
+				if err := keepCurrentFileInStaging(currentFile, stagingFile, execCtx); err != nil {
+					return nil, err
+				}
+			case "l":
+				// Keep this file and every remaining modified one.
+				keepAllCurrent = true
 				if err := keepCurrentFileInStaging(currentFile, stagingFile, execCtx); err != nil {
 					return nil, err
 				}
@@ -1339,7 +1354,10 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 		} else {
 			// file does NOT exist in staging
 			ans := "n" // Default to not keeping the file
-			if !yes {
+			if keepAllCurrent {
+				ans = "y"
+				fmt.Fprintf(logger, "%s%s\n", colArrow.Sprint("-> "), colNote.Sprintf("Kept modified %s, which the new package no longer has", file))
+			} else if !yes {
 				WithPrompt(func() {
 					printChoicePrompt(styledPrompt("File ", file, " was modified here, but the new package no longer has it. Keep it?"), "[y/N]")
 					// Use the shared, robust bufio.Reader
