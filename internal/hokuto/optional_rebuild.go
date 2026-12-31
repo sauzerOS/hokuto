@@ -142,6 +142,13 @@ func updateOptionalRebuildTracker(pkgName string, snapshot optionalBuildSnapshot
 	return writeFileAsRoot(OptionalRebuildFile, data, 0644, RootExec)
 }
 
+// remindsAtStartup reports whether command prints the reminders as it starts.
+// The internal "__" helpers, which a parallel build runs for every install,
+// stay quiet, and build prints them once it is done.
+func remindsAtStartup(command string) bool {
+	return command != "build" && command != "b" && !strings.HasPrefix(command, "__")
+}
+
 func printOptionalRebuildReminders() {
 	entries, err := readOptionalRebuildTracker()
 	if err != nil || len(entries) == 0 {

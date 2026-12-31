@@ -278,7 +278,7 @@ func Main() {
 	}
 	mergeEnvOverrides(cfg)
 	initConfig(cfg)
-	if os.Args[1] != "__complete" && os.Args[1] != "__refresh-pkg-db" {
+	if remindsAtStartup(os.Args[1]) {
 		printOptionalRebuildReminders()
 	}
 

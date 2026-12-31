@@ -4177,6 +4177,10 @@ func pkgBuildRebuild(pkgName string, cfg *Config, execCtx *Executor, oldLibsDir 
 // handleBuildCommand orchestrates the entire build process, intelligently selecting the
 // correct dependency resolution strategy based on the build mode (normal, bootstrap, or alldeps).
 func handleBuildCommand(args []string, cfg *Config) (err error) {
+	// bump and update also build through here, and reminded at startup.
+	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "b") {
+		defer printOptionalRebuildReminders()
+	}
 	// Preprocess arguments to handle custom flag formats (e.g. -j4)
 	args = PreprocessBuildArgs(args)
 
