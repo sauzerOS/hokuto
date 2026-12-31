@@ -52,7 +52,7 @@ func printHelp() {
 			{"cleanup", "[options]", "Cleanup caches"},
 			{"depends", "[--reverse] <pkg>", "Show package dependencies or reverse dependencies"},
 			{"fetch", "[-f] <pkg[@ver]>...", "Download binary packages into the binary cache and keep them"},
-			{"find, f", "<query>", "Find which package matches query string"},
+			{"find, f", "[--exact] <query>", "Find which package matches query string"},
 			{"info", "", "View notices and additional information for installed packages"},
 			{"manifest, m", "<pkg>", "Show the file list for an installed package"},
 			{"size", "<pkg>", "Show installed package disk usage"},
@@ -1675,12 +1675,18 @@ func Main() {
 		}
 
 	case "find", "f":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: hokuto find <string>")
+		findCmd := flag.NewFlagSet("find", flag.ExitOnError)
+		var exact = findCmd.Bool("exact", false, "Match the whole path, or the whole file name for a query without a slash.")
+		findCmd.BoolVar(exact, "e", false, "Alias for -exact")
+		if err := findCmd.Parse(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error parsing find flags: %v\n", err)
 			exitHokuto(1)
 		}
-		query := os.Args[2]
-		if err := findPackagesByManifestString(query); err != nil {
+		if findCmd.NArg() != 1 {
+			fmt.Println("Usage: hokuto find [--exact] <string>")
+			exitHokuto(1)
+		}
+		if err := findPackagesByManifestString(findCmd.Arg(0), *exact); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			exitHokuto(1)
 		}

@@ -843,7 +843,19 @@ func showInstalledPackageSize(pkgName string) error {
 // It prints the package names (one per line) for packages whose manifest contains a path
 // matching the query. Directory entries and internal metadata (var/db/hokuto) are ignored.
 
-func findPackagesByManifestString(query string) error {
+// manifestPathMatches reports whether a manifest entry answers a find query.
+// exact compares whole paths, or whole file names for a query without a slash.
+func manifestPathMatches(path, canonicalPath, query, canonicalQuery string, exact bool) bool {
+	if !exact {
+		return strings.Contains(path, query) || strings.Contains(canonicalPath, canonicalQuery)
+	}
+	if !strings.Contains(query, "/") {
+		return filepath.Base(path) == query
+	}
+	return filepath.Clean(path) == filepath.Clean(query) || canonicalPath == canonicalQuery
+}
+
+func findPackagesByManifestString(query string, exact bool) error {
 	if query == "" {
 		return fmt.Errorf("empty search string")
 	}
@@ -903,7 +915,7 @@ func findPackagesByManifestString(query string) error {
 			}
 
 			canonicalPath := filepath.ToSlash(filepath.Clean(canonicalizePathCached(root, path, dirCache)))
-			if strings.Contains(path, query) || strings.Contains(canonicalPath, canonicalQuery) {
+			if manifestPathMatches(path, canonicalPath, query, canonicalQuery, exact) {
 				match = true
 				break
 			}
