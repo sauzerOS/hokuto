@@ -827,6 +827,11 @@ func resolveDependencyList(parentPkg string, deps []DepSpec, visited map[string]
 		if dep.Make || dep.Optional || dep.Rebuild || dep.PostInstall || dep.Suggest {
 			continue
 		}
+		// "cross" lines are for cross builds. A cross-system package
+		// (aarch64-foo) is the exception: they are its real dependencies.
+		if (dep.Cross || dep.CrossNative) && cfg.Values["HOKUTO_CROSS_ARCH"] == "" && archPrefixOf(parentPkg) == "" {
+			continue
+		}
 
 		depName := dep.Name
 		if len(dep.Alternatives) > 0 {
