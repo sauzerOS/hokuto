@@ -573,23 +573,18 @@ func (pm *ParallelManager) Run() error {
 					pm.mu.Unlock()
 					var installErr error
 					installResult := parallelInstallResult{Available: []string{res.pkgName}}
-					if pm.isInteractive(res.pkgName) {
-						WithPrompt(func() {
-							UserExec.Interactive = true
-							RootExec.Interactive = true
-							installResult, installErr = pm.Installer(res.pkgName, logger)
-							UserExec.Interactive = false
-							RootExec.Interactive = false
-						})
-					} else if !pm.AutoYes {
-						// Non-interactive package but prompts may appear (no -y flag).
-						// Wrap in WithPrompt to pause the UI status line so modified-file
-						// prompts are visible and the user can respond.
-						WithPrompt(func() {
-							installResult, installErr = pm.Installer(res.pkgName, logger)
-						})
-					} else {
-						installResult, installErr = pm.Installer(res.pkgName, logger)
+					// The installer's prompts pause the status line themselves.
+					// Holding the prompt lock around the whole install would
+					// deadlock on them.
+					interactive := pm.isInteractive(res.pkgName)
+					if interactive {
+						UserExec.Interactive = true
+						RootExec.Interactive = true
+					}
+					installResult, installErr = pm.Installer(res.pkgName, logger)
+					if interactive {
+						UserExec.Interactive = false
+						RootExec.Interactive = false
 					}
 					pm.mu.Lock()
 

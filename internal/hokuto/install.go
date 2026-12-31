@@ -1102,34 +1102,36 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 					}
 				}
 
-				// Show conflict-specific prompt
-				runDiffWithFallback(currentFile, stagingFile, true)
-				os.Stdout.Sync()
-
 				var input string
-				if !yes && !skipAllPrompts && !fast {
-					if isSymlink && symlinkTarget != "" {
-						// Existing file is a symlink
-						if stagingIsSymlink && stagingSymlinkTarget != "" {
-							printKeyChoicePrompt(styledPrompt("Symlink ", file+" -> "+symlinkTarget, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s symlink, [u]se %s symlink", conflictPkg, pkgName))
-						} else {
-							printKeyChoicePrompt(styledPrompt("Symlink ", file+" -> "+symlinkTarget, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s symlink, [u]se %s file", conflictPkg, pkgName))
-						}
-					} else {
-						// Existing file is a regular file
-						if stagingIsSymlink && stagingSymlinkTarget != "" {
-							printKeyChoicePrompt(styledPrompt("File ", file, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s file, [u]se %s symlink", conflictPkg, pkgName))
-						} else {
-							printKeyChoicePrompt(styledPrompt("File ", file, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s file, [u]se %s file", conflictPkg, pkgName))
-						}
-					}
+				WithPrompt(func() {
+					// Show conflict-specific prompt
+					runDiffWithFallback(currentFile, stagingFile, true)
 					os.Stdout.Sync()
-					response, err := stdinReader.ReadString('\n')
-					if err != nil {
-						response = "k" // Default to keep on read error
+
+					if !yes && !skipAllPrompts && !fast {
+						if isSymlink && symlinkTarget != "" {
+							// Existing file is a symlink
+							if stagingIsSymlink && stagingSymlinkTarget != "" {
+								printKeyChoicePrompt(styledPrompt("Symlink ", file+" -> "+symlinkTarget, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s symlink, [u]se %s symlink", conflictPkg, pkgName))
+							} else {
+								printKeyChoicePrompt(styledPrompt("Symlink ", file+" -> "+symlinkTarget, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s symlink, [u]se %s file", conflictPkg, pkgName))
+							}
+						} else {
+							// Existing file is a regular file
+							if stagingIsSymlink && stagingSymlinkTarget != "" {
+								printKeyChoicePrompt(styledPrompt("File ", file, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s file, [u]se %s symlink", conflictPkg, pkgName))
+							} else {
+								printKeyChoicePrompt(styledPrompt("File ", file, " is already installed from ", conflictPkg, ":"), fmt.Sprintf("[K]eep %s file, [u]se %s file", conflictPkg, pkgName))
+							}
+						}
+						os.Stdout.Sync()
+						response, err := stdinReader.ReadString('\n')
+						if err != nil {
+							response = "k" // Default to keep on read error
+						}
+						input = strings.TrimSpace(response)
 					}
-					input = strings.TrimSpace(response)
-				}
+				})
 				if input == "" {
 					input = "k" // Default to keep if user presses enter, even in fast mode
 				}
@@ -1187,45 +1189,47 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 				continue
 			}
 
-			// The fast installer keeps its progress bar on the current
-			// terminal line. Clear it for the diff and the prompt: ending the
-			// line instead left a stale bar above them, and the bar comes
-			// back once, below the answer.
-			if fast {
-				clearProgressForPrompt()
-			}
-			// Try to display diff, retry with root executor if permission
-			// denied. A file only root may read (/etc/shadow, /etc/gshadow,
-			// sudoers) is not shown: its contents would end up on the
-			// terminal and in its scrollback.
-			if rootOnlyReadable(currentFile) {
-				colArrow.Print("-> ")
-				fmt.Println(styledPrompt("The changes to ", file, " are not shown: only root may read it."))
-			} else {
-				runDiffWithFallback(currentFile, stagingFile, true)
-			}
-			// Flush stdout to ensure diff output is visible before prompt
-			os.Stdout.Sync()
-
 			var input string
-			// Asked even with -y in a fast (update) install, as the user's own
-			// edits are at stake; without a terminal to answer (hokuto-builder's
-			// service), the default keeps them.
-			if ((!yes && !skipAllPrompts) || fast) && !term.IsTerminal(int(os.Stdin.Fd())) {
-				colArrow.Print("-> ")
-				fmt.Println(styledPrompt("Kept the modified ", file, ": no terminal to ask about it."))
-			} else if (!yes && !skipAllPrompts) || fast {
-				printKeyChoicePrompt(styledPrompt("File ", file, " was modified here (owner: ", ownerPkg, "). Choose:"), "[K]eep current, [u]se new, [b]ackup, [e]dit, use new for [A]ll")
-				// Flush stdout to ensure prompt is visible
-				os.Stdout.Sync()
-				// Use the shared, robust bufio.Reader
-				response, err := stdinReader.ReadString('\n')
-				if err != nil {
-					// Default to 'k' on read error (e.g., Ctrl+D)
-					response = "k"
+			WithPrompt(func() {
+				// The fast installer keeps its progress bar on the current
+				// terminal line. Clear it for the diff and the prompt: ending the
+				// line instead left a stale bar above them, and the bar comes
+				// back once, below the answer.
+				if fast {
+					clearProgressForPrompt()
 				}
-				input = strings.TrimSpace(response)
-			}
+				// Try to display diff, retry with root executor if permission
+				// denied. A file only root may read (/etc/shadow, /etc/gshadow,
+				// sudoers) is not shown: its contents would end up on the
+				// terminal and in its scrollback.
+				if rootOnlyReadable(currentFile) {
+					colArrow.Print("-> ")
+					fmt.Println(styledPrompt("The changes to ", file, " are not shown: only root may read it."))
+				} else {
+					runDiffWithFallback(currentFile, stagingFile, true)
+				}
+				// Flush stdout to ensure diff output is visible before prompt
+				os.Stdout.Sync()
+
+				// Asked even with -y in a fast (update) install, as the user's own
+				// edits are at stake; without a terminal to answer (hokuto-builder's
+				// service), the default keeps them.
+				if ((!yes && !skipAllPrompts) || fast) && !term.IsTerminal(int(os.Stdin.Fd())) {
+					colArrow.Print("-> ")
+					fmt.Println(styledPrompt("Kept the modified ", file, ": no terminal to ask about it."))
+				} else if (!yes && !skipAllPrompts) || fast {
+					printKeyChoicePrompt(styledPrompt("File ", file, " was modified here (owner: ", ownerPkg, "). Choose:"), "[K]eep current, [u]se new, [b]ackup, [e]dit, use new for [A]ll")
+					// Flush stdout to ensure prompt is visible
+					os.Stdout.Sync()
+					// Use the shared, robust bufio.Reader
+					response, err := stdinReader.ReadString('\n')
+					if err != nil {
+						// Default to 'k' on read error (e.g., Ctrl+D)
+						response = "k"
+					}
+					input = strings.TrimSpace(response)
+				}
+			})
 			if input == "" {
 				input = "k" // Default to 'keep' if user presses enter, even in fast mode
 			}
@@ -1300,7 +1304,9 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 				// Launch editor against the temp file as the invoking user so they can edit comfortably.
 				editCmd := exec.Command(editor, tmpPath)
 				editCmd.Stdin, editCmd.Stdout, editCmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-				if err := editCmd.Run(); err != nil {
+				var editErr error
+				WithPrompt(func() { editErr = editCmd.Run() })
+				if err := editErr; err != nil {
 					return nil, fmt.Errorf("editor failed: %v", err)
 				}
 
@@ -1334,12 +1340,14 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 			// file does NOT exist in staging
 			ans := "n" // Default to not keeping the file
 			if !yes {
-				printChoicePrompt(styledPrompt("File ", file, " was modified here, but the new package no longer has it. Keep it?"), "[y/N]")
-				// Use the shared, robust bufio.Reader
-				response, err := stdinReader.ReadString('\n')
-				if err == nil {
-					ans = strings.ToLower(strings.TrimSpace(response))
-				}
+				WithPrompt(func() {
+					printChoicePrompt(styledPrompt("File ", file, " was modified here, but the new package no longer has it. Keep it?"), "[y/N]")
+					// Use the shared, robust bufio.Reader
+					response, err := stdinReader.ReadString('\n')
+					if err == nil {
+						ans = strings.ToLower(strings.TrimSpace(response))
+					}
+				})
 			}
 			if ans == "y" {
 				if err := copyRemovedFileIntoStaging(currentFile, stagingFile, execCtx); err != nil {
@@ -2075,17 +2083,21 @@ func checkStagingConflicts(pkgName, stagingDir, rootDir, stagingManifest string,
 			input = "n"
 		} else if !skipAllPrompts && !fast {
 			// Display all conflicting files
-			colArrow.Print("-> ")
-			fmt.Println(styledPrompt("Files ", pkgName, " installs that ", conflictPkg, " already has:"))
-			for _, c := range conflicts {
-				fmt.Println("   " + colNote.Sprint(c.filePath))
-			}
-			printKeyChoicePrompt(styledPrompt("Use the files of ", pkgName, " or keep those of ", conflictPkg, "?"), "[N]ew, keep [o]riginal")
-			os.Stdout.Sync()
-			response, err := stdinReader.ReadString('\n')
-			if err != nil {
-				response = "n" // Default to new on read error
-			}
+			var response string
+			WithPrompt(func() {
+				colArrow.Print("-> ")
+				fmt.Println(styledPrompt("Files ", pkgName, " installs that ", conflictPkg, " already has:"))
+				for _, c := range conflicts {
+					fmt.Println("   " + colNote.Sprint(c.filePath))
+				}
+				printKeyChoicePrompt(styledPrompt("Use the files of ", pkgName, " or keep those of ", conflictPkg, "?"), "[N]ew, keep [o]riginal")
+				os.Stdout.Sync()
+				line, err := stdinReader.ReadString('\n')
+				if err != nil {
+					line = "n" // Default to new on read error
+				}
+				response = line
+			})
 			input = strings.ToLower(strings.TrimSpace(response))
 			if input == "" {
 				input = "n" // Default to new
@@ -2153,17 +2165,21 @@ func checkStagingConflicts(pkgName, stagingDir, rootDir, stagingManifest string,
 		} else if useNewForAll {
 			input = "n"
 		} else if !skipAllPrompts && !fast {
-			colArrow.Print("-> ")
-			fmt.Println(styledPrompt("Files ", pkgName, " installs that exist already but belong to no package:"))
-			for _, c := range unmanagedConflicts {
-				fmt.Println("   " + colNote.Sprint(c.filePath))
-			}
-			printKeyChoicePrompt(styledPrompt("Use the files of ", pkgName, " or keep the existing ones?"), "[N]ew, [k]eep original")
-			os.Stdout.Sync()
-			response, err := stdinReader.ReadString('\n')
-			if err != nil {
-				response = "n"
-			}
+			var response string
+			WithPrompt(func() {
+				colArrow.Print("-> ")
+				fmt.Println(styledPrompt("Files ", pkgName, " installs that exist already but belong to no package:"))
+				for _, c := range unmanagedConflicts {
+					fmt.Println("   " + colNote.Sprint(c.filePath))
+				}
+				printKeyChoicePrompt(styledPrompt("Use the files of ", pkgName, " or keep the existing ones?"), "[N]ew, [k]eep original")
+				os.Stdout.Sync()
+				line, err := stdinReader.ReadString('\n')
+				if err != nil {
+					line = "n"
+				}
+				response = line
+			})
 			input = strings.ToLower(strings.TrimSpace(response))
 			if input == "" {
 				input = "n"
