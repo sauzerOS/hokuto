@@ -1659,6 +1659,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "python-uvicorn"
 		case "a52dec":
 			pkgName = "liba52"
+                case "exiftool":
+			pkgName = "perl-image-exiftool"
 		}
 
 		var newestVer string
