@@ -119,6 +119,27 @@ func checkForRemoteUpgrades(_ context.Context, cfg *Config, yes bool) error {
 	// 3. Identify Upgrades
 	upgradeList, targets, fallbackMap := remoteUpgradeCandidates(installedPackages, cfg, remoteIndex)
 
+	// Hold back what the lock file forbids before it is listed, sized,
+	// downloaded or has anything uninstalled for it.
+	var allowed []Package
+	var blocked []error
+	for _, pkg := range upgradeList {
+		if err := checkLock(pkg.Name, targets[pkg.Name].Version); err != nil {
+			blocked = append(blocked, err)
+			delete(fallbackMap, pkg.Name)
+			continue
+		}
+		allowed = append(allowed, pkg)
+	}
+	upgradeList = allowed
+
+	if len(blocked) > 0 {
+		cPrintf(colWarn, "\n--- %d Package(s) Blocked from Update ---\n", len(blocked))
+		for _, err := range blocked {
+			cPrintf(colWarn, "  - %v\n", err)
+		}
+	}
+
 	if len(upgradeList) == 0 {
 		colArrow.Print("-> ")
 		colSuccess.Println("No remote upgrades available.")
@@ -229,6 +250,20 @@ func checkForRemoteUpgrades(_ context.Context, cfg *Config, yes bool) error {
 			failed = append(failed, fmt.Sprintf("%s (dependency resolution: %v)", pkgName, err))
 			continue
 		}
+		// A locked dependency holds back the update that needs it.
+		var lockErr error
+		for _, dep := range depPlan {
+			if entry, err := remoteUpdateEntry(dep, cfg, remoteIndex); err == nil && !planned[dep] {
+				if lockErr = checkLock(remoteStepPackageName(dep), entry.Version); lockErr != nil {
+					break
+				}
+			}
+		}
+		if lockErr != nil {
+			cPrintf(colWarn, "Skipping %s: %v\n", pkgName, lockErr)
+			continue
+		}
+
 		for _, dep := range depPlan {
 			if !planned[dep] {
 				planned[dep] = true
