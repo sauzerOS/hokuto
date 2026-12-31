@@ -486,6 +486,28 @@ func addAlternativeOwner(alt *Alternative, owner string) {
 	alt.Owners = append(alt.Owners, owner)
 }
 
+// adoptFileOnDisk makes the database agree with the file on disk, which can
+// change behind its back: an upgrade of the owning package or a post-install
+// script writes the path directly. A recorded version that matches becomes the
+// active one; otherwise the active record takes on what is there now and keeps
+// its owners. It returns the alternative that is active afterwards.
+func adoptFileOnDisk(entry *FileEntry, active *Alternative, info alternativeFileInfo) *Alternative {
+	if alternativeMatchesInfo(active, info) {
+		return active
+	}
+	for _, alt := range entry.Alternatives {
+		if alternativeMatchesInfo(alt, info) {
+			setActiveAlternative(entry, alt)
+			return alt
+		}
+	}
+	owners := active.Owners
+	*active = *alternativeFromInfo(info)
+	active.Owners = owners
+	active.State = StateActive
+	return active
+}
+
 func setActiveAlternative(entry *FileEntry, active *Alternative) {
 	for _, alt := range entry.Alternatives {
 		if alt == active {
@@ -870,8 +892,8 @@ func updateAlternativeEntry(db *GlobalAlternativesDB, dbMu *sync.Mutex, filePath
 		}
 		activeAlt = alt
 	}
-	if activeAlt != nil && !alternativeMatchesInfo(activeAlt, currentInfo) {
-		return "", alternativeFileInfo{}, false, fmt.Errorf("active alternative for %s does not match the file on disk", filePath)
+	if activeAlt != nil {
+		adoptFileOnDisk(entry, activeAlt, currentInfo)
 	}
 
 	currentAlt := getOrCreateAlternative(entry, currentInfo)
@@ -1468,10 +1490,7 @@ func handleAlternativeSwitch(hRoot string, db *GlobalAlternativesDB, targetPkg s
 // activateAlternativeForOwner makes the alternative owned by pkgName active.
 // Returns true if a change was made.
 func activateAlternativeForOwner(hRoot, path string, entry *FileEntry, pkgName string, execCtx *Executor) (bool, error) {
-	// Find the alternative owned by pkgName
-	var targetAlt *Alternative
 	var activeAlt *Alternative
-
 	for _, alt := range entry.Alternatives {
 		if alt.State == StateActive {
 			if activeAlt != nil {
@@ -1479,6 +1498,28 @@ func activateAlternativeForOwner(hRoot, path string, entry *FileEntry, pkgName s
 			}
 			activeAlt = alt
 		}
+	}
+
+	// The file may have changed since it was recorded: settle what is active
+	// before looking for the package's version.
+	targetAbsPath := filepath.Join(hRoot, path)
+	var currentInfo alternativeFileInfo
+	adopted := false
+	if activeAlt != nil {
+		var err error
+		currentInfo, err = alternativeFileMetadata(targetAbsPath, execCtx)
+		if err != nil {
+			return false, fmt.Errorf("failed to inspect active alternative: %w", err)
+		}
+		if !alternativeMatchesInfo(activeAlt, currentInfo) {
+			activeAlt = adoptFileOnDisk(entry, activeAlt, currentInfo)
+			adopted = true
+		}
+	}
+
+	// Find the alternative owned by pkgName
+	var targetAlt *Alternative
+	for _, alt := range entry.Alternatives {
 		for _, o := range alt.Owners {
 			if o == pkgName {
 				targetAlt = alt
@@ -1491,19 +1532,11 @@ func activateAlternativeForOwner(hRoot, path string, entry *FileEntry, pkgName s
 	}
 
 	if targetAlt == activeAlt {
-		// Already active
-		return false, nil
+		// Already active; an adopted file still has to be recorded.
+		return adopted, nil
 	}
 
-	targetAbsPath := filepath.Join(hRoot, path)
 	if activeAlt != nil {
-		currentInfo, err := alternativeFileMetadata(targetAbsPath, execCtx)
-		if err != nil {
-			return false, fmt.Errorf("failed to inspect active alternative: %w", err)
-		}
-		if !alternativeMatchesInfo(activeAlt, currentInfo) {
-			return false, fmt.Errorf("active alternative has been modified on disk")
-		}
 		if err := ensureAlternativeStored(hRoot, targetAbsPath, currentInfo, execCtx); err != nil {
 			return false, fmt.Errorf("failed to stash current alternative: %w", err)
 		}
