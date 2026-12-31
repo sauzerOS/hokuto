@@ -5160,6 +5160,11 @@ func handleBuildCommand(args []string, cfg *Config) (err error) {
 				return fmt.Errorf("error generating build plan: %v", err)
 			}
 			addPostRebuildSplitDependencies(initialPlan, splitDepsBySource)
+			// Unattended runs (-y, hokuto-builder's rounds) do not build a
+			// blacklisted package as a dependency either.
+			if isExplicitYes() && !*noDeps {
+				applyBuildBlacklist(initialPlan, userRequestedMap, cfg, *noRemote, quietDependencyInstalls, addTemporaryBuildDep)
+			}
 			initialPlan.NoInstall = *noInstall
 			if len(initialPlan.Order) == 0 {
 				fmt.Println("All packages are up to date. Nothing to build.")
