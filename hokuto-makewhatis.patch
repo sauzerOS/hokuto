@@ -1,0 +1,109 @@
+diff --git a/internal/hokuto/postinstall.go b/internal/hokuto/postinstall.go
+index cb97685..7caa7d6 100644
+--- a/internal/hokuto/postinstall.go
++++ b/internal/hokuto/postinstall.go
+@@ -15,6 +15,8 @@ import (
+ 	"runtime"
+ 	"strings"
+ 	"sync"
++	"syscall"
++	"time"
+ )
+ 
+ // systemdBooted reports whether systemd is the running init, the same test
+@@ -62,6 +64,14 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
+ 		}{"gtk-update-icon-cache", []string{"-q", "-t", "-f", themeDir}})
+ 	}
+ 
++	// mandoc's man(1) needs its index rebuilt when pages come or go.
++	if manDatabaseStale(manPagesDir) {
++		tasks = append(tasks, struct {
++			name string
++			args []string
++		}{"makewhatis", []string{manPagesDir}})
++	}
++
+ 	// Run systemctl, systemd-sysusers, and systemd-tmpfiles sequentially first.
+ 	// These tools have inter-dependencies and should not be run in parallel.
+ 	sequentialTasks := []struct {
+@@ -184,6 +194,35 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
+ 	return nil
+ }
+ 
++// manPagesDir is the man page tree whose index PostInstallTasks keeps current.
++var manPagesDir = "/usr/share/man"
++
++// manDatabaseStale reports whether manDir's mandoc.db is missing or older
++// than one of the directories below it. It goes by change time: installing can
++// give a directory the package's older modification time. manDir itself does
++// not count, as writing the database changes it.
++func manDatabaseStale(manDir string) bool {
++	var dbTime time.Time
++	if info, err := os.Stat(filepath.Join(manDir, "mandoc.db")); err == nil {
++		dbTime = info.ModTime()
++	}
++	stale := errors.New("directory newer than mandoc.db")
++	err := filepath.WalkDir(manDir, func(path string, d fs.DirEntry, err error) error {
++		if err != nil || !d.IsDir() || path == manDir {
++			return nil
++		}
++		info, err := d.Info()
++		if err != nil {
++			return nil
++		}
++		if st, ok := info.Sys().(*syscall.Stat_t); ok && time.Unix(st.Ctim.Unix()).After(dbTime) {
++			return stale
++		}
++		return nil
++	})
++	return err == stale
++}
++
+ // iconThemesDir holds the icon themes whose caches PostInstallTasks keeps
+ // current.
+ var iconThemesDir = "/usr/share/icons"
+diff --git a/internal/hokuto/postinstall_man_test.go b/internal/hokuto/postinstall_man_test.go
+new file mode 100644
+index 0000000..0053f0e
+--- /dev/null
++++ b/internal/hokuto/postinstall_man_test.go
+@@ -0,0 +1,39 @@
++package hokuto
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestManDatabaseStale(t *testing.T) {
++	dir := t.TempDir()
++	man1 := filepath.Join(dir, "man1")
++	write := func(path string) {
++		// File times are coarse: keep each step apart.
++		time.Sleep(20 * time.Millisecond)
++		if err := os.WriteFile(path, nil, 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := os.Mkdir(man1, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if !manDatabaseStale(dir) {
++		t.Fatal("no database: want stale")
++	}
++	write(filepath.Join(dir, "mandoc.db"))
++	if manDatabaseStale(dir) {
++		t.Fatal("fresh database: want current")
++	}
++	write(filepath.Join(man1, "ssh.1"))
++	// An install can leave the directory with an old modification time.
++	old := time.Now().Add(-24 * time.Hour)
++	if err := os.Chtimes(man1, old, old); err != nil {
++		t.Fatal(err)
++	}
++	if !manDatabaseStale(dir) {
++		t.Fatal("new page: want stale")
++	}
++}

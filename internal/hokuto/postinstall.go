@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 // systemdBooted reports whether systemd is the running init, the same test
@@ -60,6 +62,14 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
 			name string
 			args []string
 		}{"gtk-update-icon-cache", []string{"-q", "-t", "-f", themeDir}})
+	}
+
+	// mandoc's man(1) needs its index rebuilt when pages come or go.
+	if manDatabaseStale(manPagesDir) {
+		tasks = append(tasks, struct {
+			name string
+			args []string
+		}{"makewhatis", []string{manPagesDir}})
 	}
 
 	// Run systemctl, systemd-sysusers, and systemd-tmpfiles sequentially first.
@@ -182,6 +192,35 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
 	}
 
 	return nil
+}
+
+// manPagesDir is the man page tree whose index PostInstallTasks keeps current.
+var manPagesDir = "/usr/share/man"
+
+// manDatabaseStale reports whether manDir's mandoc.db is missing or older
+// than one of the directories below it. It goes by change time: installing can
+// give a directory the package's older modification time. manDir itself does
+// not count, as writing the database changes it.
+func manDatabaseStale(manDir string) bool {
+	var dbTime time.Time
+	if info, err := os.Stat(filepath.Join(manDir, "mandoc.db")); err == nil {
+		dbTime = info.ModTime()
+	}
+	stale := errors.New("directory newer than mandoc.db")
+	err := filepath.WalkDir(manDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == manDir {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && time.Unix(st.Ctim.Unix()).After(dbTime) {
+			return stale
+		}
+		return nil
+	})
+	return err == stale
 }
 
 // iconThemesDir holds the icon themes whose caches PostInstallTasks keeps
