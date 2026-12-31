@@ -1657,6 +1657,8 @@ func handleAutoBumpRepository(cfg *Config, autoBuild bool, assumeYes bool, repoU
 			pkgName = "gmime3"
 		case "uvicorn":
 			pkgName = "python-uvicorn"
+		case "a52dec":
+			pkgName = "liba52"
 		}
 
 		var newestVer string
