@@ -623,6 +623,10 @@ func GetRemotePackageEntry(pkgName string, cfg *Config, remoteIndex []RepoEntry)
 					}
 					continue
 				}
+				// Releases past the lock are not candidates.
+				if checkLock(lookupName, entry.Version) != nil {
+					continue
+				}
 				if localBest == nil || isNewer(*entry, *localBest) {
 					localBest = entry
 				}

@@ -712,6 +712,11 @@ func dependencyBinaryAvailable(pkgName string, cfg *Config, noRemote bool) bool 
 		lookupName = pkgName[:idx]
 	}
 
+	if lookupName == pkgName && lockExceeded(pkgName) {
+		_, ok, err := locateBinaryPackageTarball(pkgName, cfg, noRemote)
+		return ok && err == nil
+	}
+
 	if _, ok := findCachedVersionedBinaryTarball(lookupName, cfg); ok {
 		return true
 	}
@@ -2853,6 +2858,9 @@ func ensureSplitPackageInstalled(sourcePkg, splitPkg string, cfg *Config, noRemo
 	if isPackageInstalled(splitPkg) {
 		return false, nil
 	}
+	if lockExceeded(splitPkg) {
+		return installLockedSplitBinary(splitPkg, cfg, noRemote, seen, quiet)
+	}
 
 	version, revision, err := getRepoVersion2(sourcePkg)
 	if err != nil {
@@ -2925,6 +2933,9 @@ func installAvailableSplitDependencyBinary(sourcePkg, splitPkg string, cfg *Conf
 	if isPackageInstalled(splitPkg) {
 		return false, nil
 	}
+	if lockExceeded(splitPkg) {
+		return installLockedSplitBinary(splitPkg, cfg, noRemote, seen, quiet)
+	}
 
 	version, revision, err := getRepoVersion2(sourcePkg)
 	if err != nil {
@@ -2978,6 +2989,23 @@ func installAvailableSplitDependencyBinary(sourcePkg, splitPkg string, cfg *Conf
 		return false, err
 	}
 	return installBinaryTarballWithRemotePolicy(tarballPath, splitPkg, cfg, quiet, noRemote)
+}
+
+// installLockedSplitBinary installs a split output locked below its recipe's
+// release. The recipe cannot build what the lock allows, so only a binary will
+// do.
+func installLockedSplitBinary(splitPkg string, cfg *Config, noRemote bool, seen map[string]bool, quiet bool) (bool, error) {
+	installName, tarballPath, ok, err := availableBinaryPackageTarball(splitPkg, cfg, noRemote)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, fmt.Errorf("%s is locked at version %s (%s) and no binary of it is cached or on the mirror", splitPkg, readLockFile()[splitPkg], LockFile)
+	}
+	if err := ensureBinaryRuntimeDependenciesInstalledWithOptions(installName, cfg, noRemote, seen, quiet); err != nil {
+		return false, err
+	}
+	return installBinaryTarballWithRemotePolicy(tarballPath, installName, cfg, quiet, noRemote)
 }
 
 func binaryRuntimeDependencySpecs(pkgName string, cfg *Config, noRemote bool) ([]DepSpec, error) {
@@ -3397,6 +3425,13 @@ func availableBinaryPackageTarball(pkgName string, cfg *Config, noRemote bool) (
 // locateBinaryPackageTarball is availableBinaryPackageTarball without the
 // download: the archive of the current release, cached or on the mirror.
 func locateBinaryPackageTarball(pkgName string, cfg *Config, noRemote bool) (binaryTarball, bool, error) {
+	// A locked package whose current release is past the lock takes the
+	// newest binary the lock allows instead.
+	if lockExceeded(pkgName) {
+		return newestBinaryTarball(pkgName, cfg, noRemote, func(version, _ string) bool {
+			return checkLock(pkgName, version) == nil
+		})
+	}
 	if strings.Contains(pkgName, "@") {
 		return locatePinnedBinaryTarball(pkgName, cfg, noRemote)
 	}
@@ -3533,6 +3568,34 @@ func locateBuildDependencyBinaryTarball(pkgName string, cfg *Config, noRemote bo
 		return binaryTarball{}, false, nil
 	}
 
+	b, ok, err := newestBinaryTarball(lookupName, cfg, noRemote, func(version, revision string) bool {
+		return releaseIsOlder(version, revision, currentVersion, currentRevision) &&
+			checkLock(lookupName, version) == nil
+	})
+	if ok {
+		debugf("Using older binary of %s as build dependency; repository version is %s-%s\n", lookupName, currentVersion, currentRevision)
+	}
+	return b, ok, err
+}
+
+// lockExceeded reports whether pkgName is locked below the release the
+// repository has now (or the repository has no recipe to tell).
+func lockExceeded(pkgName string) bool {
+	if _, locked := readLockFile()[pkgName]; !locked {
+		return false
+	}
+	version, _, err := getRepoVersion2(pkgName)
+	if err != nil {
+		if sourcePkg, _, ok := findSplitPackageSource(pkgName); ok {
+			version, _, err = getRepoVersion2(sourcePkg)
+		}
+	}
+	return err != nil || checkLock(pkgName, version) != nil
+}
+
+// newestBinaryTarball is the newest release of lookupName, cached or on the
+// mirror, that accept allows.
+func newestBinaryTarball(lookupName string, cfg *Config, noRemote bool, accept func(version, revision string) bool) (binaryTarball, bool, error) {
 	outputName := getOutputPackageName(lookupName, cfg)
 	names := []string{outputName}
 	if outputName != lookupName {
@@ -3553,7 +3616,7 @@ func locateBuildDependencyBinaryTarball(pkgName string, cfg *Config, noRemote bo
 	requiredVersion := crossToolchainVersion(lookupName, cfg, noRemote)
 	var best *candidate
 	consider := func(c candidate) {
-		if !releaseIsOlder(c.version, c.revision, currentVersion, currentRevision) {
+		if !accept(c.version, c.revision) {
 			return
 		}
 		if requiredVersion != "" && compareVersions(c.version, requiredVersion) != 0 {
@@ -3612,7 +3675,6 @@ func locateBuildDependencyBinaryTarball(pkgName string, cfg *Config, noRemote bo
 		}
 		return binaryTarball{}, false, nil
 	}
-	debugf("Using older binary %s %s-%s as build dependency; repository version is %s-%s\n", best.name, best.version, best.revision, currentVersion, currentRevision)
 	if best.entry != nil {
 		return remoteBinaryTarball(best.name, best.entry, cfg), true, nil
 	}
