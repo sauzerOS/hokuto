@@ -56,7 +56,10 @@
 #                                  python for the next rebuild; --cancel drops
 #                                  the hold (after reverting the python bump)
 #   hokuto-builder run <cmd...>    run any command in the container
-#   hokuto-builder shell           interactive shell in the container
+#   hokuto-builder shell [-r|--root]
+#                                  interactive shell in the container; --root
+#                                  logs in as root, without sudo or su (to
+#                                  repair them, say)
 #   hokuto-builder update          update the container's own packages
 #   hokuto-builder destroy         delete the container
 #
@@ -1053,7 +1056,15 @@ case "$1" in
     nobuild) shift; exec /usr/bin/hokuto nobuild "$@" ;;
     python-rebuild) shift; cmd_python_rebuild "$@" ;;
     run) shift; [ $# -gt 0 ] || usage 1; nspawn_run "$BUILD_USER" "$@" ;;
-    shell) EXCLUSIVE=0 nspawn_run "$BUILD_USER" /bin/bash -l ;;
+    shell)
+        shift
+        shell_user=$BUILD_USER
+        case "${1:-}" in
+            -r | --root) shell_user=root; shift ;;
+        esac
+        [ $# -eq 0 ] || usage 1
+        EXCLUSIVE=0 nspawn_run "$shell_user" /bin/bash -l
+        ;;
     update) nspawn_run "$BUILD_USER" /usr/local/bin/hokuto update -y ;;
     destroy) cmd_destroy ;;
 esac
