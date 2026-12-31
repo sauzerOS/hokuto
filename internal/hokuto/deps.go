@@ -2502,25 +2502,35 @@ func ShowPackageDependencies(pkgName string, reverse bool, cfg *Config) error {
 	if reverse {
 		return showReverseDependencies(pkgName)
 	}
-	return showForwardDependencies(pkgName)
-}
-
-func showForwardDependencies(pkgName string) error {
-	if meta, ok := findMetaPackage(pkgName); ok {
-		lines := metaPackageDependsLines(meta)
-		if len(lines) == 0 {
-			fmt.Printf("Meta package %s has no dependencies.\n", pkgName)
-			return nil
-		}
-		colArrow.Printf("-> ")
-		colSuccess.Printf("Dependencies for meta package %s:\n", pkgName)
-		for _, line := range lines {
-			colArrow.Printf("-> ")
+	if meta, ok := lookupMetaPackage(pkgName, cfg); ok {
+		// Names alone, one per line, so the list can be piped.
+		for _, line := range metaPackageDependsLines(meta) {
 			fmt.Println(line)
 		}
 		return nil
 	}
+	return showForwardDependencies(pkgName)
+}
 
+// lookupMetaPackage finds a metapackage in the recipe repositories, among the
+// installed ones, or on the mirror, for systems that have no recipes.
+func lookupMetaPackage(name string, cfg *Config) (MetaPackage, bool) {
+	if meta, ok := findMetaPackage(name); ok {
+		return meta, true
+	}
+	if meta, ok := readInstalledMetaPackageMarker(name); ok {
+		return meta, true
+	}
+	if checkPackageExactMatch(name) {
+		return MetaPackage{}, false
+	}
+	if _, err := findPackageDir(name); err == nil {
+		return MetaPackage{}, false
+	}
+	return findRemoteMetaPackage(name, cfg, nil, true)
+}
+
+func showForwardDependencies(pkgName string) error {
 	// Try installed first
 	dependsPath := filepath.Join(Installed, pkgName, "depends")
 	data, err := os.ReadFile(dependsPath)

@@ -1,0 +1,105 @@
+diff --git a/internal/hokuto/cli.go b/internal/hokuto/cli.go
+index 6f4335c..c354bca 100644
+--- a/internal/hokuto/cli.go
++++ b/internal/hokuto/cli.go
+@@ -50,7 +50,7 @@ func printHelp() {
+ 		{
+ 			{"alt", "<pkg>", "List packages with alternatives or show/switch alternatives for a package"},
+ 			{"cleanup", "[options]", "Cleanup caches"},
+-			{"depends", "[--reverse] <pkg>", "Show package dependencies or reverse dependencies"},
++			{"depends", "[--reverse] <pkg>", "Show package dependencies or reverse dependencies, or what a metapackage contains"},
+ 			{"fetch", "[-f] <pkg[@ver]>...", "Download binary packages into the binary cache and keep them"},
+ 			{"find, f", "[--exact] <query>", "Find which package matches query string"},
+ 			{"info", "", "View notices and additional information for installed packages"},
+diff --git a/internal/hokuto/deps.go b/internal/hokuto/deps.go
+index bcd3220..2c1e891 100644
+--- a/internal/hokuto/deps.go
++++ b/internal/hokuto/deps.go
+@@ -2502,25 +2502,35 @@ func ShowPackageDependencies(pkgName string, reverse bool, cfg *Config) error {
+ 	if reverse {
+ 		return showReverseDependencies(pkgName)
+ 	}
+-	return showForwardDependencies(pkgName)
+-}
+-
+-func showForwardDependencies(pkgName string) error {
+-	if meta, ok := findMetaPackage(pkgName); ok {
+-		lines := metaPackageDependsLines(meta)
+-		if len(lines) == 0 {
+-			fmt.Printf("Meta package %s has no dependencies.\n", pkgName)
+-			return nil
+-		}
+-		colArrow.Printf("-> ")
+-		colSuccess.Printf("Dependencies for meta package %s:\n", pkgName)
+-		for _, line := range lines {
+-			colArrow.Printf("-> ")
++	if meta, ok := lookupMetaPackage(pkgName, cfg); ok {
++		// Names alone, one per line, so the list can be piped.
++		for _, line := range metaPackageDependsLines(meta) {
+ 			fmt.Println(line)
+ 		}
+ 		return nil
+ 	}
++	return showForwardDependencies(pkgName)
++}
++
++// lookupMetaPackage finds a metapackage in the recipe repositories, among the
++// installed ones, or on the mirror, for systems that have no recipes.
++func lookupMetaPackage(name string, cfg *Config) (MetaPackage, bool) {
++	if meta, ok := findMetaPackage(name); ok {
++		return meta, true
++	}
++	if meta, ok := readInstalledMetaPackageMarker(name); ok {
++		return meta, true
++	}
++	if checkPackageExactMatch(name) {
++		return MetaPackage{}, false
++	}
++	if _, err := findPackageDir(name); err == nil {
++		return MetaPackage{}, false
++	}
++	return findRemoteMetaPackage(name, cfg, nil, true)
++}
+ 
++func showForwardDependencies(pkgName string) error {
+ 	// Try installed first
+ 	dependsPath := filepath.Join(Installed, pkgName, "depends")
+ 	data, err := os.ReadFile(dependsPath)
+diff --git a/internal/hokuto/meta_depends_test.go b/internal/hokuto/meta_depends_test.go
+new file mode 100644
+index 0000000..ff71c5e
+--- /dev/null
++++ b/internal/hokuto/meta_depends_test.go
+@@ -0,0 +1,32 @@
++package hokuto
++
++import (
++	"io"
++	"os"
++	"testing"
++)
++
++// A system with no recipes still lists an installed metapackage, names only.
++func TestShowDependenciesOfInstalledMetaPackage(t *testing.T) {
++	cfg, _ := withTempDependencyRepo(t)
++	oldRoot := rootDir
++	rootDir = t.TempDir()
++	t.Cleanup(func() { rootDir = oldRoot })
++	if err := installMetaPackageMarker(MetaPackage{Name: "testmeta", Depends: []DepSpec{{Name: "bash"}, {Name: "sed"}}}); err != nil {
++		t.Fatal(err)
++	}
++
++	r, w, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	oldStdout := os.Stdout
++	os.Stdout = w
++	err = ShowPackageDependencies("testmeta", false, cfg)
++	os.Stdout = oldStdout
++	w.Close()
++	out, _ := io.ReadAll(r)
++	if err != nil || string(out) != "bash\nsed\n" {
++		t.Fatalf("got %q, err %v", out, err)
++	}
++}

@@ -50,7 +50,7 @@ func printHelp() {
 		{
 			{"alt", "<pkg>", "List packages with alternatives or show/switch alternatives for a package"},
 			{"cleanup", "[options]", "Cleanup caches"},
-			{"depends", "[--reverse] <pkg>", "Show package dependencies or reverse dependencies"},
+			{"depends", "[--reverse] <pkg>", "Show package dependencies or reverse dependencies, or what a metapackage contains"},
 			{"fetch", "[-f] <pkg[@ver]>...", "Download binary packages into the binary cache and keep them"},
 			{"find, f", "[--exact] <query>", "Find which package matches query string"},
 			{"info", "", "View notices and additional information for installed packages"},
