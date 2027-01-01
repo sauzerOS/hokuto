@@ -1909,7 +1909,7 @@ func installPackageArchive(tarballPath, pkgName string, cfg *Config, execCtx *Ex
 	}
 
 	// 11. Run global post-install tasks
-	if !fast {
+	if !fast && !postInstallDeferred.Load() {
 		if err := PostInstallTasks(RootExec, logger); err != nil {
 			fmt.Fprintf(os.Stderr, "post-install tasks completed with warnings: %v\n", err)
 		}

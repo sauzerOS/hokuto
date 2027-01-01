@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -64,12 +65,12 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
 		}{"gtk-update-icon-cache", []string{"-q", "-t", "-f", themeDir}})
 	}
 
-	// mandoc's man(1) needs its index rebuilt when pages come or go.
-	if manDatabaseStale(manPagesDir) {
+	// mandoc's man(1) needs its index updated when pages come or go.
+	if args := manDatabaseUpdate(manPagesDir); args != nil {
 		tasks = append(tasks, struct {
 			name string
 			args []string
-		}{"makewhatis", []string{manPagesDir}})
+		}{"makewhatis", args})
 	}
 
 	// Run systemctl, systemd-sysusers, and systemd-tmpfiles sequentially first.
@@ -194,33 +195,67 @@ func PostInstallTasks(execCtx *Executor, logger io.Writer) error {
 	return nil
 }
 
+// postInstallDeferred is set while a caller that runs PostInstallTasks itself,
+// after all its packages, is installing one.
+var postInstallDeferred atomic.Bool
+
 // manPagesDir is the man page tree whose index PostInstallTasks keeps current.
 var manPagesDir = "/usr/share/man"
 
-// manDatabaseStale reports whether manDir's mandoc.db is missing or older
-// than one of the directories below it. It goes by change time: installing can
-// give a directory the package's older modification time. manDir itself does
-// not count, as writing the database changes it.
-func manDatabaseStale(manDir string) bool {
+// manUpdateLimit is the most pages worth adding one by one; past it the whole
+// tree is indexed again.
+const manUpdateLimit = 2000
+
+// manDatabaseUpdate returns the makewhatis arguments that bring manDir's
+// mandoc.db up to date, or nil when it is. New pages are added to the existing
+// database (-d), far cheaper than indexing everything, which is left for a
+// missing database and for changes that brought no new page, i.e. removals.
+//
+// It goes by change time: installing can give a file or directory the
+// package's older modification time. manDir itself does not count, as writing
+// the database changes it.
+func manDatabaseUpdate(manDir string) []string {
 	var dbTime time.Time
-	if info, err := os.Stat(filepath.Join(manDir, "mandoc.db")); err == nil {
+	info, statErr := os.Stat(filepath.Join(manDir, "mandoc.db"))
+	if statErr == nil {
 		dbTime = info.ModTime()
 	}
-	stale := errors.New("directory newer than mandoc.db")
-	err := filepath.WalkDir(manDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() || path == manDir {
+	changedSince := func(d fs.DirEntry) bool {
+		info, err := d.Info()
+		if err != nil {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		return ok && time.Unix(st.Ctim.Unix()).After(dbTime)
+	}
+
+	stale := false
+	var pages []string
+	_ = filepath.WalkDir(manDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == manDir || !changedSince(d) {
 			return nil
 		}
-		info, err := d.Info()
+		// Adding or replacing a page changes its directory, so only the
+		// changed directories need a look.
+		stale = true
+		entries, err := os.ReadDir(path)
 		if err != nil {
 			return nil
 		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && time.Unix(st.Ctim.Unix()).After(dbTime) {
-			return stale
+		for _, entry := range entries {
+			if !entry.IsDir() && changedSince(entry) {
+				pages = append(pages, filepath.Join(path, entry.Name()))
+			}
 		}
 		return nil
 	})
-	return err == stale
+	switch {
+	case !stale:
+		return nil
+	case statErr != nil || len(pages) == 0 || len(pages) > manUpdateLimit:
+		return []string{manDir}
+	}
+	return append([]string{"-d", manDir}, pages...)
 }
 
 // iconThemesDir holds the icon themes whose caches PostInstallTasks keeps

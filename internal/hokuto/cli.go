@@ -1358,7 +1358,12 @@ func Main() {
 				colNote.Printf(" %s (%d/%d)\n", pkgName, i+1, len(installPlan))
 			}
 
-			if _, err := pkgInstallWithRemotePolicy(tarballPath, pkgName, cfg, RootExec, effectiveYes, effectiveFast, false, *noRemote, nil); err != nil {
+			// The tasks run once, after the loop: also in debug mode,
+			// which does not use the fast installer.
+			postInstallDeferred.Store(true)
+			_, err := pkgInstallWithRemotePolicy(tarballPath, pkgName, cfg, RootExec, effectiveYes, effectiveFast, false, *noRemote, nil)
+			postInstallDeferred.Store(false)
+			if err != nil {
 				finishInstallProgressLine()
 				fmt.Fprintln(os.Stderr,
 					colArrow.Sprint("->"),
@@ -1414,7 +1419,7 @@ func Main() {
 			}
 		}
 
-		if effectiveFast && allSucceeded {
+		if allSucceeded || !effectiveFast {
 			colArrow.Print("-> ")
 			colSuccess.Println("Running post-install tasks")
 			if err := PostInstallTasks(RootExec, os.Stdout); err != nil {
