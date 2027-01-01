@@ -517,6 +517,12 @@ func (pm *ParallelManager) Run() error {
 					continue
 				}
 
+				if pm.heavyBuildBlockedLocked(pkgName) {
+					// Later, lighter packages may still start.
+					nextPending = append(nextPending, pkgName)
+					continue
+				}
+
 				if pm.isInteractive(pkgName) {
 					// Interactive packages must run ALONE
 					if len(pm.Running) == 0 {
