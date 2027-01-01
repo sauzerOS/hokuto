@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -174,46 +176,125 @@ type kernelCleanupCandidate struct {
 	Release  string
 	Packages []string
 	Paths    []string
+	Running  bool
 }
 
 func handleKernelCleanup(cfg *Config) error {
-	candidates, err := findKernelCleanupCandidates(cfg)
+	kernels, err := findKernelCleanupCandidates(cfg)
 	if err != nil {
 		return err
 	}
-	if len(candidates) == 0 {
+	if len(kernels) <= 1 {
 		colArrow.Print("-> ")
 		colSuccess.Println("No removable old kernels found.")
 		return nil
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	for i, cand := range candidates {
-		colArrow.Print("-> ")
-		colWarn.Printf("%d. Remove kernel %s", i+1, cand.Release)
-		if len(cand.Packages) > 0 {
-			colWarn.Printf(", %s", strings.Join(cand.Packages, ", "))
+	colArrow.Print("-> ")
+	colSuccess.Println("Installed kernels:")
+	for i, k := range kernels {
+		owners := strings.Join(k.Packages, ", ")
+		if owners == "" {
+			owners = "no package, leftover files"
 		}
-		fmt.Print(" " + colArrow.Sprint("[y/N]") + ": ")
-		answer, _ := reader.ReadString('\n')
-		answer = strings.ToLower(strings.TrimSpace(answer))
-		if answer != "y" && answer != "yes" {
-			continue
+		note := ""
+		if k.Running {
+			note = " [running]"
 		}
+		fmt.Printf("  %d) %s (%s)%s\n", i+1, k.Release, owners, colWarn.Sprint(note))
+	}
 
-		for _, pkg := range cand.Packages {
-			if err := pkgUninstall(pkg, cfg, RootExec, true, true, nil); err != nil {
-				colWarn.Printf("Warning: failed to uninstall %s: %v\n", pkg, err)
-			} else {
-				removeFromWorld(pkg)
-				removeFromWorldMake(pkg)
+	reader := bufio.NewReader(os.Stdin)
+	fmt.Print(colArrow.Sprint("-> ") + "Kernels to remove (e.g. 1 3), Enter for none: ")
+	line, _ := reader.ReadString('\n')
+	selected, err := parseKernelSelection(line, kernels)
+	if err != nil {
+		return err
+	}
+	if len(selected) == 0 {
+		colArrow.Print("-> ")
+		colSuccess.Println("Nothing removed.")
+		return nil
+	}
+
+	// A package that also serves a kernel staying behind is not removed.
+	keptPackages := make(map[string]bool)
+	for i, k := range kernels {
+		if !selected[i] {
+			for _, pkg := range k.Packages {
+				keptPackages[pkg] = true
 			}
 		}
-		if err := removeKernelLeftovers(cfg, cand); err != nil {
-			colWarn.Printf("Warning: failed to remove leftovers for %s: %v\n", cand.Release, err)
+	}
+	var releases, packages []string
+	seen := make(map[string]bool)
+	for i, k := range kernels {
+		if !selected[i] {
+			continue
+		}
+		releases = append(releases, k.Release)
+		for _, pkg := range k.Packages {
+			if !keptPackages[pkg] && !seen[pkg] {
+				seen[pkg] = true
+				packages = append(packages, pkg)
+			}
+		}
+	}
+
+	colArrow.Print("-> ")
+	colWarn.Printf("Removing kernel(s): %s\n", strings.Join(releases, ", "))
+	if len(packages) > 0 {
+		colArrow.Print("-> ")
+		colWarn.Printf("Uninstalling: %s\n", strings.Join(packages, ", "))
+	}
+	fmt.Print(colArrow.Sprint("-> ") + "Proceed? " + colArrow.Sprint("[y/N]") + ": ")
+	answer, _ := reader.ReadString('\n')
+	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+		colArrow.Print("-> ")
+		colSuccess.Println("Nothing removed.")
+		return nil
+	}
+
+	failed := make(map[string]bool)
+	for _, pkg := range packages {
+		if err := pkgUninstall(pkg, cfg, RootExec, true, true, nil); err != nil {
+			colWarn.Printf("Warning: failed to uninstall %s: %v\n", pkg, err)
+			failed[pkg] = true
+		} else {
+			removeFromWorld(pkg)
+			removeFromWorldMake(pkg)
+		}
+	}
+	for i, k := range kernels {
+		// Leave the files of a package that is still installed.
+		if !selected[i] || slices.ContainsFunc(k.Packages, func(pkg string) bool { return failed[pkg] }) {
+			continue
+		}
+		if err := removeKernelLeftovers(cfg, k); err != nil {
+			colWarn.Printf("Warning: failed to remove leftovers for %s: %v\n", k.Release, err)
 		}
 	}
 	return nil
+}
+
+// parseKernelSelection reads which of kernels to remove. The running kernel
+// and the last remaining one cannot be chosen.
+func parseKernelSelection(line string, kernels []kernelCleanupCandidate) (map[int]bool, error) {
+	selected := make(map[int]bool)
+	for _, field := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" ,\t\r\n", r) }) {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < 1 || n > len(kernels) {
+			return nil, fmt.Errorf("invalid kernel selection %q", field)
+		}
+		if kernels[n-1].Running {
+			return nil, fmt.Errorf("%s is the running kernel; boot another one to remove it", kernels[n-1].Release)
+		}
+		selected[n-1] = true
+	}
+	if len(selected) > 0 && len(selected) == len(kernels) {
+		return nil, fmt.Errorf("refusing to remove every installed kernel")
+	}
+	return selected, nil
 }
 
 func findKernelCleanupCandidates(cfg *Config) ([]kernelCleanupCandidate, error) {
@@ -223,29 +304,26 @@ func findKernelCleanupCandidates(cfg *Config) ([]kernelCleanupCandidate, error) 
 	}
 
 	releases := installedKernelReleases(hRoot)
-	if len(releases) <= 1 {
-		return nil, nil
-	}
-	current := newestKernelRelease(releases)
 	owners := packagesByKernelRelease(hRoot, releases)
-
-	var candidates []kernelCleanupCandidate
-	for _, release := range releases {
-		if release == current {
-			continue
+	running := ""
+	if filepath.Clean(hRoot) == "/" {
+		if data, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+			running = strings.TrimSpace(string(data))
 		}
+	}
+
+	var kernels []kernelCleanupCandidate
+	for _, release := range releases {
 		pkgs := owners[release]
 		sort.Strings(pkgs)
-		candidates = append(candidates, kernelCleanupCandidate{
+		kernels = append(kernels, kernelCleanupCandidate{
 			Release:  release,
 			Packages: pkgs,
 			Paths:    kernelReleasePaths(hRoot, release),
+			Running:  release == running,
 		})
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].Release < candidates[j].Release
-	})
-	return candidates, nil
+	return kernels, nil
 }
 
 func installedKernelReleases(hRoot string) []string {
@@ -275,17 +353,6 @@ func installedKernelReleases(hRoot string) []string {
 
 func isSauzerosKernelRelease(name string) bool {
 	return strings.HasSuffix(name, "-sauzerOS") || strings.HasSuffix(name, "-sauzerOS_C")
-}
-
-func newestKernelRelease(releases []string) string {
-	if len(releases) == 0 {
-		return ""
-	}
-	sorted := append([]string(nil), releases...)
-	sort.Slice(sorted, func(i, j int) bool {
-		return compareVersions(sorted[i], sorted[j]) < 0
-	})
-	return sorted[len(sorted)-1]
 }
 
 func packagesByKernelRelease(hRoot string, releases []string) map[string][]string {
@@ -347,10 +414,29 @@ func manifestPathFromLine(line string) string {
 
 func pathMentionsKernelRelease(path, release string) bool {
 	return strings.Contains(path, "lib/modules/"+release+"/") ||
-		strings.Contains(path, "boot/vmlinuz-"+release) ||
-		strings.Contains(path, "boot/initramfs-"+release) ||
-		strings.Contains(path, "boot/System.map-"+release) ||
-		strings.Contains(path, "boot/config-"+release)
+		mentionsRelease(path, "boot/vmlinuz-"+release) ||
+		mentionsRelease(path, "boot/initramfs-"+release) ||
+		mentionsRelease(path, "boot/System.map-"+release) ||
+		mentionsRelease(path, "boot/config-"+release)
+}
+
+// mentionsRelease reports whether text names release itself, not a longer one
+// that starts the same: x-sauzerOS is not x-sauzerOS_C.
+func mentionsRelease(text, release string) bool {
+	part := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for {
+		i := strings.Index(text, release)
+		if i < 0 {
+			return false
+		}
+		end := i + len(release)
+		if (i == 0 || !part(text[i-1])) && (end == len(text) || !part(text[end])) {
+			return true
+		}
+		text = text[i+1:]
+	}
 }
 
 func kernelReleasePaths(hRoot, release string) []string {
@@ -420,7 +506,7 @@ func removeKernelBootloaderEntries(cfg *Config, release string) error {
 		if readErr != nil {
 			return nil
 		}
-		if strings.Contains(string(data), release) {
+		if mentionsRelease(string(data), release) {
 			return removeKernelPath(path)
 		}
 		return nil
