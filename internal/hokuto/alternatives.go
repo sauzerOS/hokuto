@@ -1031,9 +1031,11 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 	restoredFiles := make(map[string]bool)
 	modified := false
 	var restoreJobs []alternativeRestoreJob
+	var discarded []string
 
 	for path, entry := range db.Files {
 		var activeAlt *Alternative
+		touched := false // a package being removed provided this path
 		// var pkgAlt *Alternative // removed unused var
 
 		// Find active alt and the alt owned by this package
@@ -1057,6 +1059,7 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 				// Remove package from owners
 				alt.Owners = newOwners
 				modified = true
+				touched = true
 
 				// Identify if this alt (content) depends on this package
 				if len(alt.Owners) == 0 {
@@ -1073,6 +1076,18 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 		// we MUST switch to another alternative.
 		// If the Active alternative STILL has owners, we must preserve it (prevent uninstall deletion).
 
+		// Nothing but an unmanaged version would outlive the packages: discard
+		// it with them. /etc is left alone, as that is the user's own setup.
+		if touched && !strings.HasPrefix(path, "/etc/") && onlyUnmanagedProviders(entry) {
+			// Uninstall removes a package's own file; an unmanaged one that
+			// is in place has to be removed here.
+			if activeAlt != nil && len(activeAlt.Owners) > 0 {
+				discarded = append(discarded, path)
+			}
+			entry.Alternatives = nil
+			continue
+		}
+
 		if activeAlt != nil {
 			if len(activeAlt.Owners) == 0 {
 				// Active file is now orphaned.
@@ -1083,8 +1098,10 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 				// TODO: Prompt user if multiple choices? For now, automatic picking.
 				for _, alt := range entry.Alternatives {
 					if alt != activeAlt && alt.State == StateStashed && len(alt.Owners) > 0 {
-						candidate = alt
-						break
+						// A package's version comes before an unmanaged one.
+						if candidate == nil || alternativeHasOwner(candidate, "unmanaged") {
+							candidate = alt
+						}
 					}
 				}
 
@@ -1120,6 +1137,13 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 		fmt.Printf("-> Restored alternative for %s from %v\n", job.Path, job.Alternative.Owners)
 	}
 
+	for _, path := range discarded {
+		if err := removeAlternativeDestination(filepath.Join(hRoot, path), execCtx); err != nil {
+			return nil, fmt.Errorf("failed to discard unmanaged file %s: %w", path, err)
+		}
+		fmt.Printf("-> Discarded unmanaged %s\n", path)
+	}
+
 	// Drop alternatives whose final owner is being removed. Do this only after
 	// every replacement succeeds so a failed batch is never committed.
 	for _, entry := range db.Files {
@@ -1147,6 +1171,13 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 	}
 
 	return restoredFiles, nil
+}
+
+// onlyUnmanagedProviders reports whether an unmanaged version is all that is
+// left to provide a path.
+func onlyUnmanagedProviders(entry *FileEntry) bool {
+	owners := getSortedOwners(entry)
+	return len(owners) == 1 && owners[0] == "unmanaged"
 }
 
 // getSortedOwners returns a sorted list of unique owners for a file entry
