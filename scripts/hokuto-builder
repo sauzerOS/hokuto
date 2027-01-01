@@ -808,6 +808,61 @@ fmt_duration() {
     fi
 }
 
+# colorize_summary: a cycle summary from stdin, colored on a terminal (unless
+# NO_COLOR is set) and unchanged anywhere else. The log gets it plain.
+colorize_summary() {
+    if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then
+        cat
+        return
+    fi
+    awk '
+    function c(code, text) { return "\033[" code "m" text "\033[0m" }
+    BEGIN {
+        yellow = "1;38;2;255;235;59"; blue = "1;38;2;25;118;210"
+        green = "38;2;11;169;19"; red = "1;31"; magenta = "1;35"
+        orange = "1;38;2;255;152;0"; dim = "2"
+    }
+    # == date, duration ==
+    /^== / {
+        text = $0; gsub(/^== | ==$/, "", text)
+        print c(yellow, "==") " " c(blue, text) " " c(yellow, "==")
+        next
+    }
+    # One line per package or note, below its step.
+    /^      / {
+        line = substr($0, 7); color = ""
+        if (line ~ /^built /)            { tag = "built";       color = green;   mark = "✔" }
+        else if (line ~ /^FAILED /)      { tag = "FAILED";      color = red;     mark = "✘" }
+        else if (line ~ /^BLACKLISTED /) { tag = "BLACKLISTED"; color = magenta; mark = "⊘" }
+        else if (line ~ /^NO MATCH /)    { tag = "NO MATCH";    color = orange;  mark = "?" }
+        else { print "      " c(dim, line); next }
+        rest = substr(line, length(tag) + 1); sub(/^ +/, "", rest)
+        name = rest; sub(/ .*/, "", name)
+        rest = substr(rest, length(name) + 1)
+        # Keep what went wrong readable, and quiet the rest.
+        reason = ""
+        if ((at = index(rest, ": ")) > 0) {
+            reason = substr(rest, at); rest = substr(rest, 1, at - 1)
+        }
+        printf "    %s %s %s%s%s\n", c(color, mark), c(color, sprintf("%-12s", tag)), c("1", name), c(dim, rest), reason
+        next
+    }
+    # A step: its label, then ok or FAILED and how long it took.
+    /^  / {
+        label = substr($0, 3, 20); rest = substr($0, 23)
+        if (sub(/^ ok /, "", rest))
+            rest = " " c("1;" green, "ok") "                 " c(dim, substr(rest, 17))
+        else if (match(rest, /FAILED \(exit [0-9]+\)/))
+            rest = substr(rest, 1, RSTART - 1) c(red, substr(rest, RSTART, RLENGTH)) c(dim, substr(rest, RSTART + RLENGTH))
+        else
+            rest = c(dim, rest)
+        print "  " c(blue, label) rest
+        next
+    }
+    { print }
+    '
+}
+
 # cycle_step <summary> <label> <hokuto-builder arguments...>: one step of a
 # cycle, in its own hokuto-builder process so a failure does not end the
 # cycle. Its status and the packages it built go to the summary file and, for
@@ -1006,13 +1061,13 @@ cmd_cycle() {
     header="$(date -d "@$start" '+%Y-%m-%d %H:%M'), $(fmt_duration $(($(date +%s) - start)))"
     # A round runs every 15 minutes: one with nothing to report takes a line.
     if [ "$CYCLE_ACTIVE" = 0 ]; then
-        printf '== %s: nothing to do ==\n' "$header" | tee -a "$RUN_LOG"
+        printf '== %s: nothing to do ==\n' "$header" | tee -a "$RUN_LOG" | colorize_summary
     else
         {
             printf '== %s ==\n' "$header"
             cat "$summary"
             echo
-        } | tee -a "$RUN_LOG"
+        } | tee -a "$RUN_LOG" | colorize_summary
         publish_round "$start"
     fi
 }
