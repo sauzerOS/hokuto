@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -149,7 +150,7 @@ func archPackageFileURLAtRef(pkgName, source, fileName, sourceRef string) (strin
 	}
 	escapedPath := strings.Join(parts, "/")
 	if source == "AUR" {
-		return fmt.Sprintf("https://aur.archlinux.org/cgit/aur.git/plain/%s?h=%s", escapedPath, url.QueryEscape(pkgName)), nil
+		return fmt.Sprintf(aurPlainURL, escapedPath, url.QueryEscape(pkgName)), nil
 	}
 	if sourceRef == "" {
 		sourceRef = "main"
@@ -197,7 +198,72 @@ func downloadArchPackageFile(pkgName, source, sourceRef, fileName, destination s
 	return nil
 }
 
+// aurPlainURL serves single files of an AUR package.
+var aurPlainURL = "https://aur.archlinux.org/cgit/aur.git/plain/%s?h=%s"
+
+// aurRepositoryURL is where the AUR's git repositories live.
+var aurRepositoryURL = "https://aur.archlinux.org/%s.git"
+
+// aurCheckout clones an AUR package at most once, and only when needed.
+type aurCheckout struct {
+	dir  string
+	err  error
+	done bool
+}
+
+func (c *aurCheckout) path(pkgName string) (string, error) {
+	if !c.done {
+		c.done = true
+		if c.dir, c.err = os.MkdirTemp("", "hokuto-aur-"); c.err == nil {
+			cmd := exec.Command("git", "clone", "--quiet", "--depth=1", "--",
+				fmt.Sprintf(aurRepositoryURL, url.PathEscape(pkgName)), c.dir)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				c.err = fmt.Errorf("git clone failed: %s", strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	return c.dir, c.err
+}
+
+func (c *aurCheckout) remove() {
+	if c.dir != "" {
+		_ = os.RemoveAll(c.dir)
+	}
+}
+
+// fetchImportFile downloads one local source of a PKGBUILD. The AUR's web
+// front end can refuse or fail where git still works, so that is tried next.
+func fetchImportFile(pkgName, source, sourceRef, clean, destination string, aur *aurCheckout) error {
+	// Also rejects paths that would leave the package directory.
+	if _, err := archPackageFileURLAtRef(pkgName, source, clean, sourceRef); err != nil {
+		return err
+	}
+	httpErr := downloadArchPackageFile(pkgName, source, sourceRef, clean, destination)
+	if httpErr == nil || source != "AUR" {
+		return httpErr
+	}
+	dir, err := aur.path(pkgName)
+	if err != nil {
+		return fmt.Errorf("%w (%v)", httpErr, err)
+	}
+	from := filepath.Join(dir, filepath.FromSlash(clean))
+	// Only a plain file: a symlink in the repository could point anywhere.
+	if info, err := os.Lstat(from); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%w (not a file in the AUR repository)", httpErr)
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(destination, data, 0o644)
+}
+
 func materializeArchLocalSources(info *PKGBUILDInfo, pkgName, source, sourceRef, pkgDir string) error {
+	aurClone := &aurCheckout{}
+	defer aurClone.remove()
 	for i, item := range info.Sources {
 		if isRemoteImportSource(item) || strings.HasPrefix(item, "files/") {
 			continue
@@ -210,8 +276,11 @@ func materializeArchLocalSources(info *PKGBUILDInfo, pkgName, source, sourceRef,
 		destination := filepath.Join(pkgDir, "files", filepath.FromSlash(clean))
 		colArrow.Print("-> ")
 		colSuccess.Printf("Downloading PKGBUILD file %s\n", item)
-		if err := downloadArchPackageFile(pkgName, source, sourceRef, clean, destination); err != nil {
-			return err
+		if err := fetchImportFile(pkgName, source, sourceRef, clean, destination, aurClone); err != nil {
+			// One missing asset should not lose the whole import. The
+			// source entry stays, so a build cannot silently go without it.
+			colArrow.Print("-> ")
+			colWarn.Printf("Warning: %v; add it by hand as %s\n", err, destination)
 		}
 		info.Sources[i] = "files/" + clean
 	}
