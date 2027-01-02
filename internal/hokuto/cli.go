@@ -54,7 +54,7 @@ func printHelp() {
 			{"fetch", "[-f] <pkg[@ver]>...", "Download binary packages into the binary cache and keep them"},
 			{"find, f", "[--exact] <query>", "Find which package matches query string"},
 			{"info", "", "View notices and additional information for installed packages"},
-			{"manifest, m", "<pkg>", "Show the file list for an installed package"},
+			{"manifest, m", "<pkg>", "Show a package's file list, installed or not"},
 			{"size", "<pkg>", "Show installed package disk usage"},
 			{"sync", "", "Manually sync global package database from mirror"},
 			{"unmanaged", "", "Inspect, search, and delete unmanaged files in /etc and /usr"},
@@ -1638,11 +1638,11 @@ func Main() {
 
 	case "manifest", "m":
 		if len(os.Args) < 3 {
-			fmt.Println("Usage: hokuto manifest <pkgname>")
+			fmt.Println("Usage: hokuto manifest <pkgname|archive.tar.zst>")
 			exitHokuto(1)
 		}
 		pkg := os.Args[2]
-		if err := showManifest(pkg); err != nil {
+		if err := showManifest(pkg, cfg); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			exitHokuto(1)
 		}

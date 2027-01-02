@@ -4,14 +4,17 @@ package hokuto
 // No behavior changes intended.
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -694,18 +697,94 @@ func GetRemotePackageVersion(pkgName string, cfg *Config, remoteIndex []RepoEntr
 // showManifest prints the file list for a package manifest, skipping directories,
 // checksums, and any entries under var/db/hokuto (internal metadata).
 
-func showManifest(pkgName string) error {
-	manifestPath := filepath.Join(Installed, pkgName, "manifest")
-
-	// Read manifest as the invoking user (no sudo/cat helper)
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("package %s is not installed (manifest not found)", pkgName)
+// showManifest lists the files of a package: of the installed one, or else of
+// its binary, from the cache or the mirror. A path to a package archive works
+// too.
+func showManifest(pkgName string, cfg *Config) error {
+	if strings.HasSuffix(pkgName, ".tar.zst") {
+		data, err := manifestFromArchive(pkgName)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("failed to read manifest for %s: %w", pkgName, err)
+		return printManifest(data)
 	}
 
+	// Read manifest as the invoking user (no sudo/cat helper)
+	data, err := os.ReadFile(filepath.Join(Installed, pkgName, "manifest"))
+	if os.IsNotExist(err) {
+		tarball, fetchErr := fetchBinaryForManifest(pkgName, cfg)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		// On stderr, so that a piped list holds only paths.
+		fmt.Fprintf(os.Stderr, "%s is not installed; listing %s\n", pkgName, filepath.Base(tarball))
+		data, err = manifestFromArchive(tarball)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read manifest for %s: %w", pkgName, err)
+	}
+	return printManifest(data)
+}
+
+// fetchBinaryForManifest returns the package's archive, downloading it into
+// the cache if need be.
+func fetchBinaryForManifest(pkgName string, cfg *Config) (string, error) {
+	// Progress messages go to stderr too.
+	stdout := os.Stdout
+	os.Stdout = os.Stderr
+	color.SetOutput(os.Stderr)
+	defer func() {
+		os.Stdout = stdout
+		color.ResetOutput()
+	}()
+
+	// Without a recipe the index says which architecture a package is.
+	if BinaryMirror != "" {
+		if _, err := GetCachedRemoteIndex(cfg); err != nil {
+			debugf("manifest: no remote index: %v\n", err)
+		}
+	}
+	_, tarball, ok, err := availableBinaryPackageTarball(pkgName, cfg, false)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("package %s is not installed, and no binary of it is cached or on the mirror", pkgName)
+	}
+	return tarball, nil
+}
+
+// manifestFromArchive reads the file list a package archive carries.
+func manifestFromArchive(tarballPath string) ([]byte, error) {
+	f, err := os.Open(tarballPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zsr, err := zstd.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer zsr.Close()
+
+	tr := tar.NewReader(zsr)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			return nil, fmt.Errorf("%s holds no manifest", tarballPath)
+		}
+		if err != nil {
+			return nil, err
+		}
+		// var/db/hokuto/installed/<name>/manifest, with or without "./"
+		dir, file := path.Split(path.Clean("/" + header.Name))
+		if file == "manifest" && path.Dir(path.Clean(dir)) == "/var/db/hokuto/installed" {
+			return io.ReadAll(tr)
+		}
+	}
+}
+
+func printManifest(data []byte) error {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
