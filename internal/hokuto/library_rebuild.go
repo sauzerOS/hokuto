@@ -44,6 +44,38 @@ func libraryRebuildStillNeeded(pkgName string) bool {
 	return false
 }
 
+// removedLibrariesStillNeeded returns which of the libraries an update took
+// away pkgName still links against and cannot find. A replacement built
+// against the new libraries no longer names the old ones, whatever else it
+// names.
+func removedLibrariesStillNeeded(pkgName string, removed []string) []string {
+	if !isPackageInstalled(pkgName) {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(Installed, pkgName, "libdeps"))
+	if err != nil {
+		if data, err = readFileAsRoot(filepath.Join(Installed, pkgName, "libdeps")); err != nil {
+			return removed // cannot tell: warn
+		}
+	}
+	wanted := make(map[string]bool, len(removed))
+	for _, line := range removed {
+		if dep, ok := parseLibDepRef(line); ok {
+			wanted[dep.Name] = true
+		}
+	}
+	dirs := append(linkerLibraryDirs(), ownLibraryDirs(pkgName)...)
+	var needed []string
+	for _, line := range strings.Split(string(data), "\n") {
+		dep, ok := parseLibDepRef(line)
+		if ok && wanted[dep.Name] && !libDepPresent(dep, dirs) {
+			needed = append(needed, dep.Name)
+			delete(wanted, dep.Name) // one mention, even if both ABIs
+		}
+	}
+	return needed
+}
+
 // ownLibraryDirs lists the directories holding the shared libraries pkgName
 // installs. A package's private libraries (samba's /usr/lib/samba, shared
 // with its split smbclient) are outside the linker's directories, found
@@ -196,8 +228,8 @@ func finishUpdateBatch() map[string][]string {
 
 	broken := make(map[string][]string)
 	for pkg, libs := range deferred {
-		if libraryRebuildStillNeeded(pkg) {
-			broken[pkg] = libs
+		if needed := removedLibrariesStillNeeded(pkg, libs); len(needed) > 0 {
+			broken[pkg] = needed
 		}
 	}
 	return broken
