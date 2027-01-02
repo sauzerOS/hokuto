@@ -1134,14 +1134,16 @@ func restoreAlternativesOnUninstallSet(pkgName, hRoot string, execCtx *Executor,
 	for _, job := range restoreJobs {
 		setActiveAlternative(job.Entry, job.Alternative)
 		restoredFiles[job.Path] = true
-		fmt.Printf("-> Restored alternative for %s from %v\n", job.Path, job.Alternative.Owners)
+		colArrow.Print("-> ")
+		colSuccess.Printf("Restored alternative for %s from %v\n", job.Path, job.Alternative.Owners)
 	}
 
 	for _, path := range discarded {
 		if err := removeAlternativeDestination(filepath.Join(hRoot, path), execCtx); err != nil {
 			return nil, fmt.Errorf("failed to discard unmanaged file %s: %w", path, err)
 		}
-		fmt.Printf("-> Discarded unmanaged %s\n", path)
+		colArrow.Print("-> ")
+		colSuccess.Printf("Discarded unmanaged %s\n", path)
 	}
 
 	// Drop alternatives whose final owner is being removed. Do this only after

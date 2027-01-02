@@ -1470,6 +1470,9 @@ func Main() {
 		// critical section for the entire operation
 		isCriticalAtomic.Store(1)
 		defer isCriticalAtomic.Store(0)
+		if !effectiveForce {
+			packagesToUninstall = offerDependencyCycle(packagesToUninstall, cfg, effectiveYes)
+		}
 		packagesToUninstall = orderPackagesForUninstall(packagesToUninstall)
 
 		allSucceeded := true
