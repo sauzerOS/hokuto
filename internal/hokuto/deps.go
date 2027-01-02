@@ -1695,6 +1695,7 @@ type BuildPlan struct {
 	PostBuildRebuilds map[string][]string // Stores post-build actions
 	ManualPrereqs     map[string][]string // pkgs that MUST be completed before this one (from /etc/hokuto/hokuto.update)
 	BinaryPackages    map[string]bool     // Targets whose archive metadata replaces source-recipe dependencies
+	OptionalFirst     map[string][]string // Optional deps to wait for, so the package is built once
 	NoDeps            bool                // Skip dependency checking during execution
 	NoInstall         bool                // Do not install deferred/final user targets
 }

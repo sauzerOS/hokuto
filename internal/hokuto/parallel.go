@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1139,6 +1140,16 @@ func (pm *ParallelManager) canBuildWithPolicy(pkgName string, acceptInstalledPen
 	if pm.BuildPlan.BinaryPackages[pkgName] {
 		return true
 	}
+	// Optional dependencies planned ahead of it: wait for them, unless
+	// nothing else can move.
+	if !acceptInstalledPending {
+		for _, dep := range pm.BuildPlan.OptionalFirst[pkgName] {
+			_, running := pm.Running[dep]
+			if running || slices.Contains(pm.Pending, dep) {
+				return false
+			}
+		}
+	}
 
 	pkgDir, err := findPackageDir(pkgName)
 	if err != nil {
@@ -1236,7 +1247,10 @@ func (pm *ParallelManager) canBuildWithPolicy(pkgName string, acceptInstalledPen
 			if splitSource != "" && sameSourcePackage(splitSource, pkgName) {
 				selfBootstrap = true
 			}
-			if (!isBuilding || selfBootstrap || acceptInstalledPending) && isPackageInstalled(cand) {
+			// A package built after its optional dependencies serves them
+			// with the installed version.
+			builtLater := len(pm.BuildPlan.OptionalFirst[cand]) > 0
+			if (!isBuilding || selfBootstrap || builtLater || acceptInstalledPending) && isPackageInstalled(cand) {
 				satisfied = true
 				break
 			}

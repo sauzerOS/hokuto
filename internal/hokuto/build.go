@@ -537,6 +537,7 @@ func collectSplitDependenciesForPlan(plan *BuildPlan, cfg *Config) map[string][]
 		}
 	}
 
+	settleOptionalRebuilds(plan)
 	addPostRebuildSplitDependencies(plan, splitDepsBySource)
 	return splitDepsBySource
 }
@@ -4926,6 +4927,7 @@ func handleBuildCommand(args []string, cfg *Config) (err error) {
 					if err != nil {
 						return fmt.Errorf("error generating build preview: %v", err)
 					}
+					settleOptionalRebuilds(previewPlan)
 					addPostRebuildSplitDependencies(previewPlan, splitDepsBySource)
 				}
 
@@ -5095,6 +5097,7 @@ func handleBuildCommand(args []string, cfg *Config) (err error) {
 					if err != nil {
 						return fmt.Errorf("error generating build plan for '%s': %v", pkgName, err)
 					}
+					settleOptionalRebuilds(plan)
 					addPostRebuildSplitDependencies(plan, splitDepsBySource)
 					installedBinaryDeps, err := installAvailableBinaryBuildDeps(plan, userRequestedMap, binaryDeclined, cfg, addTemporaryBuildDep, *noRemote, *promptBinaryDeps, quietDependencyInstalls)
 					if err != nil {
@@ -5163,6 +5166,7 @@ func handleBuildCommand(args []string, cfg *Config) (err error) {
 					if err != nil {
 						break
 					}
+					settleOptionalRebuilds(initialPlan)
 					addPostRebuildSplitDependencies(initialPlan, splitDepsBySource)
 					installedBinaryDeps, installErr := installAvailableBinaryBuildDeps(initialPlan, userRequestedMap, binaryDeclined, cfg, addTemporaryBuildDep, *noRemote, *promptBinaryDeps, quietDependencyInstalls)
 					if installErr != nil {
@@ -5176,6 +5180,7 @@ func handleBuildCommand(args []string, cfg *Config) (err error) {
 			if err != nil {
 				return fmt.Errorf("error generating build plan: %v", err)
 			}
+			settleOptionalRebuilds(initialPlan)
 			addPostRebuildSplitDependencies(initialPlan, splitDepsBySource)
 			// Unattended runs (-y, hokuto-builder's rounds) do not build a
 			// blacklisted package as a dependency either.
