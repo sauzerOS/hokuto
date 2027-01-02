@@ -34,7 +34,7 @@ func suggestionInstallableOnArch(pkgName string, cfg *Config, noRemote bool) boo
 				if entry.Name != pkgName {
 					continue
 				}
-				if entry.Type == "meta" || entry.Arch == arch {
+				if entry.Type == "meta" || entry.Arch == arch || entry.Arch == noarchArch {
 					return true
 				}
 			}

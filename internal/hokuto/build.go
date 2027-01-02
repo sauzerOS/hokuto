@@ -1961,11 +1961,18 @@ func packageSplitOutputs(parentPkgName, pkgDir, splitRoot, version, revision, ta
 		}
 
 		isMultilib := detectMultilib(outputSplitName, splitOutputDir)
+		splitArch, splitGeneric := targetArch, isGeneric
+		if parentOptions["noarch"] && archPrefixOf(outputSplitName) == "" {
+			if err := verifyNoarchOutput(splitOutputDir); err != nil {
+				return fmt.Errorf("split package %s: %w", outputSplitName, err)
+			}
+			splitArch, splitGeneric, isMultilib = noarchArch, true, false
+		}
 		pkginfoExec := buildExec
 		if buildExec.ShouldRunAsRoot {
 			pkginfoExec = RootExec
 		}
-		if err := WritePackageInfo(splitOutputDir, outputSplitName, version, revision, targetArch, cflagsVal, isGeneric, isMultilib, pkginfoExec); err != nil {
+		if err := WritePackageInfo(splitOutputDir, outputSplitName, version, revision, splitArch, cflagsVal, splitGeneric, isMultilib, pkginfoExec); err != nil {
 			return fmt.Errorf("failed to write pkginfo for split package %s: %w", outputSplitName, err)
 		}
 		if err := generateManifest(splitOutputDir, installedDir, buildExec); err != nil {
@@ -1979,15 +1986,15 @@ func packageSplitOutputs(parentPkgName, pkgDir, splitRoot, version, revision, ta
 			return fmt.Errorf("failed to sign split package %s: %w", outputSplitName, err)
 		}
 
-		variant := IdentifyVariant(outputSplitName, isGeneric, isMultilib)
-		if err := createPackageTarball(outputSplitName, version, revision, targetArch, variant, splitOutputDir, buildExec, opts.LogWriter); err != nil {
+		variant := IdentifyVariant(outputSplitName, splitGeneric, isMultilib)
+		if err := createPackageTarball(outputSplitName, version, revision, splitArch, variant, splitOutputDir, buildExec, opts.LogWriter); err != nil {
 			return fmt.Errorf("failed to package split tarball %s: %w", outputSplitName, err)
 		}
 		if record != nil {
 			record(WebsiteOutputSource{
 				Name:      outputSplitName,
 				OutputDir: splitOutputDir,
-				Tarball:   filepath.Join(BinDir, StandardizeRemoteName(outputSplitName, version, revision, targetArch, variant)),
+				Tarball:   filepath.Join(BinDir, StandardizeRemoteName(outputSplitName, version, revision, splitArch, variant)),
 			})
 		}
 	}
@@ -2205,6 +2212,12 @@ func finalizeBuiltPackage(in builtPackageFinalization) error {
 	}
 
 	isMultilib := detectMultilib(in.outputPkgName, in.outputDir)
+	if in.options["noarch"] && archPrefixOf(in.outputPkgName) == "" {
+		if err := verifyNoarchOutput(in.outputDir); err != nil {
+			return err
+		}
+		in.targetArch, in.isGeneric, isMultilib = noarchArch, true, false
+	}
 	pkginfoExec := in.buildExec
 	if in.buildExec.ShouldRunAsRoot {
 		pkginfoExec = RootExec

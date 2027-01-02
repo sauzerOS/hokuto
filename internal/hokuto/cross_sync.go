@@ -234,6 +234,10 @@ func nativeSyncTargets(remoteIndex []RepoEntry) []syncPackage {
 			if !e.IsDir() || seen[pkgName] || !supportedOnMirror[pkgName] {
 				continue
 			}
+			// One "any" build already serves aarch64.
+			if loadBuildOptions(filepath.Join(base, pkgName))["noarch"] {
+				continue
+			}
 			version, revision, ok := readRecipeVersion(filepath.Join(base, pkgName))
 			if !ok {
 				continue

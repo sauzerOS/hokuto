@@ -35,6 +35,11 @@ func GetSystemArchForPackage(cfg *Config, pkgName string) string {
 		return "x86_64"
 	}
 
+	// A "noarch" package is the same archive everywhere.
+	if isNoarchPackage(pkgName) {
+		return noarchArch
+	}
+
 	// 2. Cross-compilation override
 	if cfg.Values["HOKUTO_CROSS_ARCH"] != "" {
 		arch := cfg.Values["HOKUTO_CROSS_ARCH"]
@@ -76,6 +81,11 @@ func GetSystemVariant(cfg *Config) string {
 // GetSystemVariantForPackage returns the variant string for a specific package.
 // If multilib is enabled and the package supports it, returns "multi-generic" or "multi-optimized".
 func GetSystemVariantForPackage(cfg *Config, pkgName string) string {
+	// One build serves every machine, so it has one variant.
+	if isNoarchPackage(pkgName) {
+		return "generic"
+	}
+
 	baseVariant := "optimized"
 
 	// Cross-packages (prefixed with architecture) or forced generic logic

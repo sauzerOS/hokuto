@@ -445,7 +445,7 @@ func getCachedRemoteIndex(cfg *Config, quiet bool) ([]RepoEntry, error) {
 
 // IsPackageInIndex checks if a specific package version exists in the index.
 func IsPackageInIndex(index []RepoEntry, name, version, revision string, cfg *Config) bool {
-	arch := GetSystemArch(cfg)
+	arch := GetSystemArchForPackage(cfg, name)
 	variant := GetSystemVariantForPackage(cfg, name)
 
 	// Fallback logic for generic/multi-generic variants should match GetRemotePackageVersion's looseness
@@ -585,14 +585,11 @@ func GetRemotePackageEntry(pkgName string, cfg *Config, remoteIndex []RepoEntry)
 		}
 	}
 
-	arch := GetSystemArch(cfg)
 	// A cross-system package (aarch64-linux-api-headers on an x86_64 host)
 	// is published for its own architecture. Without this, "update --remote"
 	// found its upgrade (bestRemoteUpdateEntry asks the same) and then failed
 	// with "dependency metadata ... is unavailable".
-	if archPrefixOf(lookupName) != "" {
-		arch = GetSystemArchForPackage(cfg, lookupName)
-	}
+	arch := GetSystemArchForPackage(cfg, lookupName)
 	variant := GetSystemVariantForPackage(cfg, lookupName)
 	versionedBase, versionedLine, versionedName := splitVersionedPackageName(lookupName)
 	if targetVersion == "" && versionedName {

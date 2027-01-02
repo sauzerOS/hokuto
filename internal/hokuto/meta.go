@@ -1028,7 +1028,7 @@ func searchRemotePackageIndex(query, queryLower string, strictMode bool, cfg *Co
 		if !nameMatch {
 			continue
 		}
-		if entry.Type != "meta" && entry.Arch != GetSystemArchForPackage(cfg, entry.Name) {
+		if entry.Type != "meta" && entry.Arch != noarchArch && entry.Arch != GetSystemArchForPackage(cfg, entry.Name) {
 			continue
 		}
 		current, exists := matchedNames[entry.Name]
