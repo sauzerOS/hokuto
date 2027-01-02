@@ -186,7 +186,8 @@ func run0SetenvArgs(env []string) []string {
 // It wires up stdio, isolates the child in its own process group for cleanup,
 // and calls ensurePrivilege() to avoid unnecessary password prompts.
 func (e *Executor) Run(cmd *exec.Cmd) error {
-	// --- Phase 0: wire up stdio ---
+	cmd = shortenRemoval(cmd)
+
 	// --- Phase 0: wire up stdio ---
 	if cmd.Stdin == nil && e.Interactive {
 		cmd.Stdin = os.Stdin
