@@ -1420,8 +1420,6 @@ func Main() {
 		}
 
 		if allSucceeded || !effectiveFast {
-			colArrow.Print("-> ")
-			colSuccess.Println("Running post-install tasks")
 			if err := PostInstallTasks(RootExec, os.Stdout); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: Post-install tasks failed: %v\n", err)
 				// We don't mark allSucceeded as false here because packages ARE installed

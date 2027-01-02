@@ -2055,8 +2055,6 @@ func checkForUpgrades(ctx context.Context, cfg *Config, maxJobs int, yes bool) e
 	progress.finish(len(failedPackages) == 0)
 	if fastInstall {
 		// Installed in fast mode, which leaves these to the end.
-		colArrow.Print("-> ")
-		colSuccess.Println("Running post-install tasks")
 		if err := PostInstallTasks(RootExec, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Global post-install tasks failed: %v\n", err)
 		}

@@ -348,8 +348,6 @@ func checkForRemoteUpgrades(_ context.Context, cfg *Config, yes bool) error {
 	progress.finish(len(failed) == 0)
 	if fast && len(steps) > 0 {
 		// Installed in fast mode, which leaves these to the end.
-		colArrow.Print("-> ")
-		colSuccess.Println("Running post-install tasks")
 		if err := PostInstallTasks(RootExec, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Global post-install tasks failed: %v\n", err)
 		}
@@ -364,7 +362,7 @@ func checkForRemoteUpgrades(_ context.Context, cfg *Config, yes bool) error {
 		return nil
 	}
 
-	colArrow.Print("\n-> ")
+	colArrow.Print("-> ")
 	colSuccess.Printf("Remote update complete. Updated %d packages.\n", totalUpdated)
 	return nil
 }
